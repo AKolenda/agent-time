@@ -706,13 +706,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/": self.send(HTML.encode(), "text/html; charset=utf-8")
         elif path == "/api/data": self.json(INDEX.payload())
         elif path == "/api/v1/transcript":
-            from agent_transcripts import read_transcript, transcript_page
+            from agent_transcripts import read_transcript
             try:
                 offset = int((params.get("offset") or ["0"])[-1])
                 if offset < 0: raise ValueError("Offset must be nonnegative")
-                transcript = read_transcript((params.get("source") or [""])[-1], (params.get("id") or [""])[-1], T3_ROOT, CLAUDE_ROOTS, CODEX_ROOT)
+                transcript = read_transcript((params.get("source") or [""])[-1], (params.get("id") or [""])[-1],
+                                             T3_ROOT, CLAUDE_ROOTS, CODEX_ROOT, page_offset=offset)
                 if transcript is None: self.json({"error": "Chat not found on this machine."}, 404)
-                else: self.json({"transcript": transcript_page(transcript, offset)})
+                else: self.json({"transcript": transcript})
             except ValueError as error: self.json({"error": str(error)}, 400)
             except (OSError, sqlite3.Error): self.json({"error": "Unable to read this chat on the source machine."}, 500)
         elif path == "/api/v1/projects":
