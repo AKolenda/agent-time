@@ -201,6 +201,7 @@ def t3_v2_turns(now):
     for turn_id, _, _, _, start, end in turns:
         if end is not None and turn_id in activity: T3_TURN_ACTIVITY[turn_id] = activity[turn_id]
     result = []
+    project_names = {}
     for turn_id, thread_id, provider_thread_id, status, start, end in turns:
         owner, seen = thread_id, set()
         while owner in parents and owner not in seen: seen.add(owner); owner = parents[owner]
@@ -219,7 +220,11 @@ def t3_v2_turns(now):
             if end is None and status in ("running", "waiting", "starting", "preparing") and now - last <= LIVE_GRACE:
                 spans = active_spans([start, *stamps, now]); live = True
         root = title_root[1]
-        project = project_name(root) if root else (title_root[0] or "Unknown project")
+        if root:
+            if root not in project_names: project_names[root] = project_name(root)
+            project = project_names[root]
+        else:
+            project = title_root[0] or "Unknown project"
         agent = t3_agent(provider_thread_id)
         for index, (span_start, span_end) in enumerate(spans):
             result.append(Interval(span_start, span_end, agent, project, root, "T3 Code", "",
