@@ -61,9 +61,12 @@ def configured_port():
 def parse_ts(value):
     try:
         if isinstance(value, (int, float)): return float(value)
+        if value is None: return None
         text = str(value).strip()
-        try: return float(text)
-        except ValueError: pass
+        # YYYY- cannot be a Unix timestamp. Keep numeric precedence for compact dates and exponents.
+        if not (len(text) > 4 and text[4] == "-" and text[:4].isdigit()):
+            try: return float(text)
+            except ValueError: pass
         text = text.replace("Z", "+00:00")
         return datetime.fromisoformat(text).timestamp()
     except (TypeError, ValueError, OverflowError): return None
@@ -305,7 +308,7 @@ class Record:
                 self.add(max(active["start"], measured), ts, active["model"])
 
     def codex(self, obj):
-        ts, payload = parse_ts(obj.get("timestamp")), obj.get("payload") or {}
+        payload = obj.get("payload") or {}
         if obj.get("type") == "session_meta":
             if payload.get("cwd"): self.cwd = str(payload["cwd"])
             self.conversation_id = str(payload.get("session_id") or payload.get("id") or self.conversation_id)
@@ -324,9 +327,10 @@ class Record:
             if title: self.conversation_title = title
             return
         if event == "task_started":
+            if key in self.active: return  # Replayed starts must not reset activity.
+            ts = parse_ts(obj.get("timestamp"))
             start = parse_ts(payload.get("started_at")) or ts
             if start is not None:
-                if key in self.active: return  # Replayed starts must not reset activity.
                 # A session runs one turn at a time. Forked transcripts can contain an
                 # inherited parent start with no matching completion in this file.
                 for old in self.active.values():
@@ -344,7 +348,7 @@ class Record:
         # Configuration/queue events are not evidence of agent work.
         if not terminal and event not in ("item_completed", "token_count", "agent_message", "agent_reasoning"):
             return
-        end = (parse_ts(payload.get("completed_at")) if terminal else None) or ts
+        end = (parse_ts(payload.get("completed_at")) if terminal else None) or parse_ts(obj.get("timestamp"))
         if end is None: return
         if end - active["last"] > TURN_IDLE_LIMIT:
             self.add(active["start"], active["last"], active["model"])
