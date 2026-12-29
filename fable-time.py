@@ -605,8 +605,12 @@ def import_blocks(items, gap_minutes):
     """Join nearby intervals per source project without combining projects together."""
     gap_seconds = gap_minutes * 60
     blocks = []
-    for project in sorted({item.project for item in items}, key=str.casefold):
-        project_items = sorted((item for item in items if item.project == project), key=lambda item: item.start)
+    projects = sorted({item.project for item in items}, key=str.casefold)
+    by_project = {project: [] for project in projects}
+    for item in items:
+        by_project[item.project].append(item)
+    for project, project_items in by_project.items():
+        project_items.sort(key=lambda item: item.start)
         current = None
         for item in project_items:
             if current and item.start <= current["end"] + gap_seconds:
