@@ -92,16 +92,17 @@ def readable_title(value, fallback=""):
                         and item.get("type") in ("text", "input_text"))
     elif isinstance(value, dict): text = readable_title(value.get("content"), "")
     else: text = ""
-    lines = [" ".join(line.split()) for line in text.splitlines()]
-    useful = []
-    for line in lines:
+    for line in text.splitlines():
+        line = " ".join(line.split())
         if not line: continue
         if line.startswith(("<", "# Files mentioned", "Distinguish instructions")): continue
         if re.search(r"^[a-z]{3}-[a-z]{4}-[a-z]{3}\b", line.lower()): continue
         if re.search(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", line.lower()): continue
         if line.endswith("- Transcript") or line.endswith("Attendees"): continue
-        useful.append(line)
-    title = (useful[0] if useful else " ".join(text.split())).strip()
+        title = line
+        break
+    else:
+        title = " ".join(text.split())
     return (title[:117] + "…") if len(title) > 120 else (title or fallback)
 
 @dataclass
@@ -258,8 +259,9 @@ class Record:
         self.offset = self.size = 0; self.cwd = self.model = ""; self.done = []; self.active = {}; self.prompts = []
 
     def remember_prompt(self, value):
+        if len(self.prompts) >= SUMMARY_PROMPT_LIMIT: return
         text = prompt_text(value)
-        if text and len(self.prompts) < SUMMARY_PROMPT_LIMIT: self.prompts.append(text)
+        if text: self.prompts.append(text)
 
     def add(self, start, end, model="", agent=None, source=None):
         if start is None or end is None or end <= start: return
