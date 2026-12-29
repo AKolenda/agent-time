@@ -651,14 +651,44 @@ HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <section class="panel sessions"><div class="head"><div><h2>Billing sessions by date</h2><div class="note">Each X→Y block includes gaps up to 15 minutes; Agent active shows raw runtime</div></div><div class="actions"><button id="csv">Export CSV</button> <button id="refresh">Refresh</button></div></div><div class="tablewrap"><table><thead><tr><th>Start → End</th><th>Block time</th><th>Agent active</th><th>Agent</th><th>Project</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div></section><div class="foot" id="foot">Transcript text never leaves this computer.</div></div>
 <script>
 let D=null,agent='all',rangeValue='30',projectValue='all',gapValue=localStorage.atgapv3||'900';let hiddenProjects=new Set(JSON.parse(localStorage.athiddenprojects||'[]'));const $=x=>document.getElementById(x),C={Fable:'var(--fable)',Claude:'var(--claude)',Codex:'var(--codex)'},pad=n=>String(n).padStart(2,'0');
-function midnight(t=D.now){let d=new Date(t*1000);d.setHours(0,0,0,0);return d.getTime()/1000}function dur(s,sec=false){s=Math.max(0,Math.round(s));let h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return sec?`${h}h ${pad(m)}m ${pad(x)}s`:`${h}h ${pad(m)}m`}function clock(t){return new Date(t*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',hour12:true})}function date(t){return new Date(t*1000).toLocaleDateString([],{weekday:'long',month:'long',day:'numeric',year:'numeric'})}function dayId(t){let d=new Date(t*1000);return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`}function esc(s){return String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[x]))}
+function midnight(t=D.now){let d=new Date(t*1000);d.setHours(0,0,0,0);return d.getTime()/1000}function dur(s,sec=false){s=Math.max(0,Math.round(s));let h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return sec?`${h}h ${pad(m)}m ${pad(x)}s`:`${h}h ${pad(m)}m`}function date(t){return new Date(t*1000).toLocaleDateString([],{weekday:'long',month:'long',day:'numeric',year:'numeric'})}function dayId(t){let d=new Date(t*1000);return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`}function esc(s){return String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[x]))}
 function start(){if(rangeValue==='all')return-Infinity;if(rangeValue==='today')return midnight();return midnight()-(+rangeValue-1)*86400}function filtered(){let s=start();return D.intervals.filter(x=>(agent==='all'||x.agent===agent)&&(projectValue==='all'||x.project===projectValue)&&x.end>s).map(x=>({...x,start:Math.max(x.start,s)}))}function union(a){let out=[];for(let x of a.map(x=>[x.start,x.end]).sort((a,b)=>a[0]-b[0])){let p=out.at(-1);p&&x[0]<=p[1]?p[1]=Math.max(p[1],x[1]):out.push(x.slice())}return out}function secs(a){return union(a).reduce((n,x)=>n+x[1]-x[0],0)}function clip(a,s,e=Infinity){return a.map(x=>({...x,start:Math.max(x.start,s),end:Math.min(x.end,e)})).filter(x=>x.end>x.start)}
 function splitDays(a){let out=[];for(let x of a){let s=x.start;while(s<x.end){let next=new Date(s*1000);next.setHours(24,0,0,0);let e=Math.min(x.end,next.getTime()/1000);out.push({...x,start:s,end:e});s=e}}return out}function groups(a){let gap=+gapValue,out=[];for(let x of a.slice().sort((a,b)=>a.start-b.start)){let g=out.at(-1);if(g&&dayId(x.start)===dayId(g.start)&&x.start<=g.end+gap){g.end=Math.max(g.end,x.end);g.parts.push(x);g.live||=x.live;g.as.add(x.agent);g.ps.add(x.project)}else out.push({start:x.start,end:x.end,parts:[x],live:x.live,as:new Set([x.agent]),ps:new Set([x.project])})}return out.reverse()}
 function blockSecs(a){return groups(a).reduce((n,x)=>n+x.end-x.start,0)}
 function render(){let a=splitDays(filtered()),g=groups(a),total=g.reduce((n,x)=>n+x.end-x.start,0),td=blockSecs(clip(a,midnight(),D.now));$('total').textContent=dur(total,true);$('decimal').textContent=`${(total/3600).toFixed(2)} importable hours`;$('runs').textContent=g.length;$('today').textContent=dur(td,true);chart(a);breakdown(a);rows(g);localStorage.atgapv3=gapValue}
 function chart(a){let n=rangeValue==='today'?1:(rangeValue==='7'?7:14),base=midnight(),ds=[];for(let i=n-1;i>=0;i--){let s=base-i*86400;ds.push({s,v:blockSecs(clip(a,s,s+86400))})}let max=Math.max(...ds.map(x=>x.v),1);$('chart').innerHTML=ds.map(x=>`<div class="bw"><div class="bar" style="height:${Math.max(2,x.v/max*100)}%" data-tip="${dur(x.v,true)}"></div><div class="day">${n===1?'Today':new Date(x.s*1000).toLocaleDateString([],{weekday:'short'})}</div></div>`).join('')}
 function breakdown(a){let v=['Fable','Claude','Codex'].map(name=>({name,v:blockSecs(a.filter(x=>x.agent===name))})),max=Math.max(...v.map(x=>x.v),1);$('break').innerHTML=v.map(x=>`<div class="br"><span>${x.name}</span><div class="track"><div class="fill" style="width:${x.v/max*100}%;background:${C[x.name]}"></div></div><span class="right">${dur(x.v)}</span></div>`).join('')}
-function rows(g){if(!g.length){$('rows').innerHTML='<tr><td colspan="6" class="empty">No agent activity in this selection.</td></tr>';return}let shown=g.slice(0,300),html='',last='';for(let x of shown){let label=date(x.start);if(label!==last){let same=shown.filter(y=>date(y.start)===label),subtotal=same.reduce((n,y)=>n+y.end-y.start,0);html+=`<tr class="dategroup"><td colspan="6"><span>${label}</span><strong>${dur(subtotal,true)} · ${same.length} block${same.length===1?'':'s'}</strong></td></tr>`;last=label}let as=[...x.as],ps=[...x.ps],an=as.length===1?as[0]:'Mixed',pn=ps.length===1?ps[0]:`${ps.length} projects`;html+=`<tr><td class="mono">${clock(x.start)} → ${x.live?'Now':clock(x.end)}</td><td class="mono">${dur(x.end-x.start,true)}</td><td class="mono">${dur(secs(x.parts),true)}</td><td>${an}</td><td class="project" title="${esc(pn)}">${esc(pn)}</td><td><span class="${x.live?'running':''}">${x.live?'Running':'Complete'}</span></td></tr>`}$('rows').innerHTML=html}
+function rows(g){
+  if(!g.length){$('rows').innerHTML='<tr><td colspan="6" class="empty">No agent activity in this selection.</td></tr>';return}
+  const dates=new Intl.DateTimeFormat([],{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+  const times=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',hour12:true});
+  function format(formatter,t){
+    const d=new Date(t*1000);
+    return Number.isNaN(d.getTime())?'Invalid Date':formatter.format(d);
+  }
+  const clock=t=>format(times,t);
+  const shown=g.slice(0,300),days=new Map();
+  const labels=shown.map(x=>{
+    const label=format(dates,x.start);
+    if(!days.has(label))days.set(label,{subtotal:0,count:0});
+    const day=days.get(label);
+    day.subtotal=day.subtotal+x.end-x.start;
+    day.count++;
+    return label;
+  });
+  let html='',last='';
+  for(const [i,x] of shown.entries()){
+    const label=labels[i];
+    if(label!==last){
+      const {subtotal,count}=days.get(label);
+      html+=`<tr class="dategroup"><td colspan="6"><span>${label}</span><strong>${dur(subtotal,true)} · ${count} block${count===1?'':'s'}</strong></td></tr>`;
+      last=label;
+    }
+    let as=[...x.as],ps=[...x.ps],an=as.length===1?as[0]:'Mixed',pn=ps.length===1?ps[0]:`${ps.length} projects`;
+    html+=`<tr><td class="mono">${clock(x.start)} → ${x.live?'Now':clock(x.end)}</td><td class="mono">${dur(x.end-x.start,true)}</td><td class="mono">${dur(secs(x.parts),true)}</td><td>${an}</td><td class="project" title="${esc(pn)}">${esc(pn)}</td><td><span class="${x.live?'running':''}">${x.live?'Running':'Complete'}</span></td></tr>`;
+  }
+  $('rows').innerHTML=html;
+}
 function closeMenus(){document.querySelectorAll('.menu.open').forEach(x=>x.classList.remove('open'))}
 function toggleMenu(id,event){event.stopPropagation();let menu=$(id),open=menu.classList.contains('open');closeMenus();if(!open){menu.classList.add('open');if(id==='projectMenu'){setTimeout(()=>{$('projectSearch').focus();$('projectSearch').select()},0)}}}
 function markChoice(menu,value){$(menu).querySelectorAll('.menuitem[data-value]').forEach(x=>x.classList.toggle('active',x.dataset.value===value))}
