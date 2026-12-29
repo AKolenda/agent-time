@@ -460,11 +460,12 @@ class Index:
     def scan(self):
         with self.lock:
             seen = set()
-            t3_threads = self.t3_threads()
+            t3_threads = None
             for path, kind in self.paths():
                 key = str(path); seen.add(key)
                 if key not in self.records: self.records[key] = Record(path, kind)
                 if kind == "t3":
+                    if t3_threads is None: t3_threads = self.t3_threads()
                     parts = path.name.split(".")
                     thread_id = parts[1] if len(parts) > 2 else ""
                     workspace, title = t3_threads.get(thread_id, ("", ""))
@@ -479,7 +480,7 @@ class Index:
                 try: items.extend(t3_v2_turns(now))
                 except (sqlite3.Error, OSError) as error: print(f"T3 Code state unreadable: {error}", file=sys.stderr, flush=True)
             for item in items: item.conversation_summary = SUMMARIES.get(item.conversation_id)
-            links = self.t3_session_links()
+            links = self.t3_session_links() if items else {}
             for item in items:
                 if item.conversation_id in links:
                     canonical_id, title = links[item.conversation_id]
@@ -490,11 +491,12 @@ class Index:
         """Chats that have settled and still need a client-facing description."""
         with self.lock:
             found = []
-            titles = self.t3_session_titles()
+            titles = None
             for record in self.records.values():
                 if not record.conversation_id or SUMMARIES.get(record.conversation_id): continue
                 if not record.done and not record.active: continue
                 if now - record.mtime < SUMMARY_SETTLE: continue
+                if titles is None: titles = self.t3_session_titles()
                 found.append((record.conversation_id, record.kind, titles.get(record.conversation_id, record.conversation_title), list(record.prompts)))
             return found
     def payload(self):
