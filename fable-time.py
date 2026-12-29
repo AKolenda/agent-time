@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse, csv, json, os, sqlite3, subprocess, sys, tempfile, threading, time, webbrowser
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -118,6 +118,15 @@ class Interval:
     conversation_title: str = ""
     conversation_summary: str = ""
     canonical_conversation_id: str = ""
+
+    def snapshot(self):
+        # All interval fields are immutable scalars, so a fresh dict is sufficient.
+        return {"start": self.start, "end": self.end, "agent": self.agent,
+                "project": self.project, "cwd": self.cwd, "source": self.source,
+                "model": self.model, "live": self.live, "conversation_id": self.conversation_id,
+                "conversation_title": self.conversation_title,
+                "conversation_summary": self.conversation_summary,
+                "canonical_conversation_id": self.canonical_conversation_id}
 
 def prompt_text(value):
     """Plain text of a user message, ignoring harness markup, for the summary excerpt."""
@@ -502,7 +511,7 @@ class Index:
         return {"now": time.time(), "timezone": datetime.now().astimezone().tzname(),
                 "projects": sorted({x.project for x in items}, key=str.casefold),
                 "t3_projects": t3_projects(), "t3_environment_id": t3_environment_id(),
-                "intervals": [asdict(x) for x in items], "files": len(self.records),
+                "intervals": [x.snapshot() for x in items], "files": len(self.records),
                 "scan_ms": round((time.perf_counter()-began)*1000)}
 
 INDEX = Index()
@@ -613,12 +622,12 @@ def import_blocks(items, gap_minutes):
                 current["end"] = max(current["end"], item.end)
                 current["live"] = current["live"] or item.live
                 current["agents"].add(item.agent)
-                current["source_intervals"].append(asdict(item))
+                current["source_intervals"].append(item.snapshot())
             else:
                 if current: blocks.append(current)
                 current = {"start": item.start, "end": item.end, "project": project,
                            "agents": {item.agent}, "live": item.live,
-                           "source_intervals": [asdict(item)]}
+                           "source_intervals": [item.snapshot()]}
         if current: blocks.append(current)
     for block in blocks:
         block["seconds"] = round(block["end"] - block["start"])
@@ -721,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
                        "generated_at": time.time(), "timezone": datetime.now().astimezone().tzname()})
         elif path == "/api/v1/intervals":
             items = api_intervals(params)
-            self.json({"intervals": [asdict(item) for item in items], "count": len(items),
+            self.json({"intervals": [item.snapshot() for item in items], "count": len(items),
                        "generated_at": time.time(), "timezone": datetime.now().astimezone().tzname()})
         elif path == "/api/v1/import":
             raw_gap = (params.get("gap_minutes") or [str(API_DEFAULT_GAP_MINUTES)])[-1]
