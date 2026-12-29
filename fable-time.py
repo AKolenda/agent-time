@@ -457,7 +457,7 @@ class Index:
         if CODEX_ROOT.is_dir(): yield from ((p, "codex") for p in CODEX_ROOT.glob("**/*.jsonl"))
         # Current T3 Code is read from its v2 state instead; its event logs no longer describe turns.
         if T3_ROOT.is_dir() and not t3_v2_present(): yield from ((p, "t3") for p in T3_ROOT.glob("logs/provider/events.*.log*"))
-    def scan(self):
+    def scan(self, *, dashboard=False):
         with self.lock:
             seen = set()
             t3_threads = self.t3_threads()
@@ -478,6 +478,8 @@ class Index:
             if t3_v2_present():
                 try: items.extend(t3_v2_turns(now))
                 except (sqlite3.Error, OSError) as error: print(f"T3 Code state unreadable: {error}", file=sys.stderr, flush=True)
+            items.sort(key=lambda x: x.start)
+            if dashboard: return items
             for item in items: item.conversation_summary = SUMMARIES.get(item.conversation_id)
             links = self.t3_session_links()
             for item in items:
@@ -485,7 +487,7 @@ class Index:
                     canonical_id, title = links[item.conversation_id]
                     item.canonical_conversation_id = canonical_id
                     if title: item.conversation_title = title
-            return sorted(items, key=lambda x: x.start)
+            return items
     def summary_candidates(self, now):
         """Chats that have settled and still need a client-facing description."""
         with self.lock:
@@ -497,10 +499,16 @@ class Index:
                 if now - record.mtime < SUMMARY_SETTLE: continue
                 found.append((record.conversation_id, record.kind, titles.get(record.conversation_id, record.conversation_title), list(record.prompts)))
             return found
-    def payload(self):
-        began = time.perf_counter(); items = self.scan()
-        return {"now": time.time(), "timezone": datetime.now().astimezone().tzname(),
-                "projects": sorted({x.project for x in items}, key=str.casefold),
+    def payload(self, *, dashboard=False):
+        began = time.perf_counter(); items = self.scan(dashboard=dashboard)
+        metadata = {"now": time.time(), "timezone": datetime.now().astimezone().tzname(),
+                    "projects": sorted({x.project for x in items}, key=str.casefold)}
+        if dashboard:
+            return {**metadata,
+                    "intervals": [{"start": x.start, "end": x.end, "project": x.project,
+                                   "agent": x.agent, "live": x.live} for x in items],
+                    "files": len(self.records), "scan_ms": round((time.perf_counter()-began)*1000)}
+        return {**metadata,
                 "t3_projects": t3_projects(), "t3_environment_id": t3_environment_id(),
                 "intervals": [asdict(x) for x in items], "files": len(self.records),
                 "scan_ms": round((time.perf_counter()-began)*1000)}
@@ -669,7 +677,7 @@ function saveHidden(){localStorage.athiddenprojects=JSON.stringify([...hiddenPro
 function removeProject(name,event){event.stopPropagation();hiddenProjects.add(name);if(projectValue===name)chooseProject('all');saveHidden();renderProjectMenu($('projectSearch').value)}
 function restoreProjects(){hiddenProjects.clear();saveHidden();renderProjectMenu($('projectSearch').value)}
 function renderProjectMenu(query=''){if(!D)return;let box=$('projectOptions'),needle=query.trim().toLowerCase();box.replaceChildren();let add=(name,label,removable)=>{let row=document.createElement('div');row.className='project-option';let pick=document.createElement('button');pick.className='menuitem'+(projectValue===name?' active':'');let text=document.createElement('span');text.textContent=label;pick.append(text);pick.onclick=()=>chooseProject(name);row.append(pick);if(removable){let remove=document.createElement('button');remove.className='remove';remove.title='Remove from project list';remove.setAttribute('aria-label',`Remove ${label} from project list`);remove.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>';remove.onclick=e=>removeProject(name,e);row.append(remove)}box.append(row)};if(!needle)add('all','All projects',false);let projects=D.projects.filter(x=>!hiddenProjects.has(x)&&x.toLowerCase().includes(needle));projects.forEach(x=>add(x,x,true));if(!projects.length&&needle){let empty=document.createElement('div');empty.className='menuempty';empty.textContent='No projects found';box.append(empty)}$('restoreProjects').hidden=!hiddenProjects.size}
-async function load(){try{let r=await fetch('/api/data',{cache:'no-store'});D=await r.json();if(projectValue!=='all'&&!D.projects.includes(projectValue)){projectValue='all';$('projectLabel').textContent='All projects'}renderProjectMenu($('projectSearch').value);$('tz').textContent=D.timezone;let live=D.intervals.filter(x=>x.live).length;$('status').classList.toggle('live',!!live);$('status').textContent=live?`${live} agent run${live===1?'':'s'} active`:`Up to date · ${D.files} files`;$('foot').textContent=`Local only · refreshed ${new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true})} · indexed in ${D.scan_ms} ms · transcript text is never displayed or sent`;render()}catch(e){$('status').textContent='Could not refresh'}}
+async function load(){try{let r=await fetch('/api/data?view=dashboard',{cache:'no-store'});D=await r.json();if(projectValue!=='all'&&!D.projects.includes(projectValue)){projectValue='all';$('projectLabel').textContent='All projects'}renderProjectMenu($('projectSearch').value);$('tz').textContent=D.timezone;let live=D.intervals.filter(x=>x.live).length;$('status').classList.toggle('live',!!live);$('status').textContent=live?`${live} agent run${live===1?'':'s'} active`:`Up to date · ${D.files} files`;$('foot').textContent=`Local only · refreshed ${new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit',hour12:true})} · indexed in ${D.scan_ms} ms · transcript text is never displayed or sent`;render()}catch(e){$('status').textContent='Could not refresh'}}
 function exportCsv(){let out=[['Date','Start','End','Block seconds','Agent-active seconds','Agents','Projects','Status']];for(let x of groups(splitDays(filtered())))out.push([date(x.start),new Date(x.start*1000).toISOString(),x.live?'RUNNING':new Date(x.end*1000).toISOString(),Math.round(x.end-x.start),Math.round(secs(x.parts)),[...x.as].join(' + '),[...x.ps].join(' + '),x.live?'Running':'Complete']);let text=out.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download='agent-time.csv';a.click()}
 $('agents').innerHTML=['all','Fable','Claude','Codex'].map((x,i)=>`<button class="${i?'':'active'}" data-a="${x}">${x==='all'?'All agents':x}</button>`).join('');$('agents').querySelectorAll('button').forEach(b=>b.onclick=()=>{agent=b.dataset.a;$('agents').querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));render()});$('refresh').onclick=load;$('csv').onclick=exportCsv;document.addEventListener('click',closeMenus);document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenus()});let gapLabels={'0':'Exact runs','60':'Join gaps ≤ 1 min','300':'Join gaps ≤ 5 min','900':'Join gaps ≤ 15 min'};$('gapLabel').textContent=gapLabels[gapValue]||gapLabels['900'];markChoice('gapMenu',gapValue);saveHidden();load();setInterval(load,5000);
 </script></body></html>'''
@@ -704,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.permitted(): self.send_error(403); return
         url = urlparse(self.path); path, params = url.path, parse_qs(url.query)
         if path == "/": self.send(HTML.encode(), "text/html; charset=utf-8")
-        elif path == "/api/data": self.json(INDEX.payload())
+        elif path == "/api/data": self.json(INDEX.payload(dashboard=params.get("view") == ["dashboard"]))
         elif path == "/api/v1/transcript":
             from agent_transcripts import read_transcript, transcript_page
             try:
